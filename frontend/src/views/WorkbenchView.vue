@@ -86,9 +86,31 @@
       </form>
     </div>
 
+    <div v-if="remarkTarget" class="modal-backdrop" data-testid="remark-modal">
+      <form class="modal" @submit.prevent="submitRemarkAction">
+        <h3>{{ remarkTarget.action }} · {{ remarkTarget.row[meta.fields[0]] }}</h3>
+        <p class="page-desc">{{ remarkMeta?.hint }}</p>
+        <label class="create-field">
+          <span>备注说明</span>
+          <input
+            v-model="remarkText"
+            data-testid="remark-input"
+            :placeholder="remarkMeta?.placeholder"
+          />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="closeRemark">取消</button>
+          <button class="btn primary" data-testid="submit-remark" type="submit" :disabled="creating">
+            {{ creating ? '提交中…' : '确认执行' }}
+          </button>
+        </div>
+      </form>
+    </div>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
-      <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
+      <span v-if="noticeMessage" class="notice-text" :class="{ 'error-text': !noticeOk }">{{ noticeMessage }}</span>
+      <span v-else-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
   </section>
 </template>
@@ -104,17 +126,25 @@ import {
   runAction as applyAction,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
+import { REMARK_ACTIONS } from '@/data/remarkActions'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const noticeMessage = ref('')
+const noticeOk = ref(true)
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const remarkTarget = ref<{ action: string; row: EntryRow } | null>(null)
+const remarkText = ref('')
+const remarkMeta = computed(() =>
+  remarkTarget.value ? REMARK_ACTIONS[remarkTarget.value.action] ?? null : null,
+)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -165,14 +195,44 @@ async function submitCreate() {
   }
 }
 
+function closeRemark() {
+  remarkTarget.value = null
+  remarkText.value = ''
+}
+
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  noticeMessage.value = ''
+  if (REMARK_ACTIONS[action]) {
+    remarkTarget.value = { action, row }
+    remarkText.value = ''
+    return
+  }
+  await dispatchAction(action, row)
+}
+
+async function submitRemarkAction() {
+  if (!remarkTarget.value) return
+  const { action, row } = remarkTarget.value
+  const config = REMARK_ACTIONS[action]
+  if (config?.required && !remarkText.value.trim()) {
+    errorMessage.value = '请先填写备注说明后再执行'
+    return
+  }
+  await dispatchAction(action, row, remarkText.value.trim())
+  closeRemark()
+}
+
+async function dispatchAction(action: string, row: EntryRow, remark?: string) {
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const result = await applyAction(meta.key, Number(row.id), action, remark)
     if (!result.ok) throw new Error(result.message)
+    noticeOk.value = true
+    noticeMessage.value = result.message
     await reload()
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '操作失败'
+    noticeOk.value = false
+    noticeMessage.value = error instanceof Error ? error.message : '操作失败'
   }
 }
 
